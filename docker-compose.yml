@@ -1,0 +1,74 @@
+name: cctv-mvp
+
+x-python-service: &python-service
+  build: .
+  environment:
+    RABBITMQ_HOST: rabbitmq
+    RABBITMQ_PORT: 5672
+    RABBITMQ_USER: guest
+    RABBITMQ_PASSWORD: guest
+    REDIS_HOST: redis
+    REDIS_PORT: 6379
+    FRAME_TASK_QUEUE: frame.task.queue
+    ANALYSIS_RESULT_QUEUE: analysis.result.queue
+    CAPTURE_INTERVAL_SECONDS: 1.0
+    FAKE_INFERENCE_SECONDS: 0.3
+    DETECTOR_TYPE: fake
+    SAMPLE_IMAGES_DIR: ./sample_images
+    TZ: Asia/Seoul
+  volumes:
+    - ./sample_images:/app/sample_images
+
+services:
+  rabbitmq:
+    image: rabbitmq:3-management
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    <<: *python-service
+    command: uvicorn api_server:app --host 0.0.0.0 --port 8000
+    ports:
+      - "8000:8000"
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  capture-scheduler:
+    <<: *python-service
+    command: python capture_scheduler.py
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+
+  vision-worker:
+    <<: *python-service
+    command: python vision_worker.py
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+
+  result-aggregator:
+    <<: *python-service
+    command: python result_aggregator.py
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
